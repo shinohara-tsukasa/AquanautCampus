@@ -1254,7 +1254,19 @@ function PF2off()
 	ShowLayer("RAY2B");
 	Q.Movie=2;
 	if (cfg_anime) setposs(540);
-	else {nowwin="";Q.main();}
+	else
+		{
+		Q.Movie=0;
+		if (typeof _cancelPlaybackDetection==="function") _cancelPlaybackDetection();
+		if (typeof _completionFired!=="undefined") _completionFired=true;
+		if (typeof _unfreezePlayer==="function") _unfreezePlayer();
+		if (typeof _hideFlashPlayerVisualOnly==="function") _hideFlashPlayerVisualOnly();
+		try{if (typeof FLASH_PLAYER!=="undefined" && FLASH_PLAYER) FLASH_PLAYER.pause();}catch(e){}
+		if (typeof _clearFlashCanvas==="function") _clearFlashCanvas();
+		if (typeof _currentSWFFile!=="undefined") _currentSWFFile=null;
+		nowwin="";
+		Q.main();
+		}
 	}
 function PF2of()
 	{
@@ -1305,9 +1317,9 @@ function PF3off()
 	if (_suppressLoadFlashRestore) _suppressLoadFlashRestore=false;
 	else _showMenuFlashPlayer();
 	HideLayer("LOADWIN");
-	ShowLayer("RAY2B");
+	if (bkwin!="select") ShowLayer("RAY2B");
 	nowgame=bkgame;
-	if (bkwin=="select") ShowLayer("SUBMSG");
+	if (bkwin=="select") {WriteLayer("SUBMSG",selstr);ShowLayer("SUBMSG");}
 	if ((bkwin=="title")&&(PF2rev))
 		{
 		gotitle(true);
@@ -2321,12 +2333,17 @@ function selit(num)
 // ====================================================================
 function gamesave(num)
 	{
-	var str,str2,a,i,j,fw;
+	var str,a,i,j,fw,v,rv,ext;
 	str="";
+	ext=[];
 	SVF[num]=reg[0]/7;
 	for(i=0;i<=15;i++)
 		{
-		a=reg[i].toString(16);
+		rv=parseInt(reg[i],10);
+		if (isNaN(rv)||rv<0) rv=0;
+		ext.push(rv);
+		v=(rv>255)?255:rv;
+		a=v.toString(16);
 		if (a.length==1) a="0"+a;
 		str+=a;
 		}
@@ -2335,25 +2352,48 @@ function gamesave(num)
 		fw=0;
 		for(i=0;i<=7;i++)
 			{
-			fw+=Math.pow(2,(7-i))*flg[j*8+i];
+			fw+=Math.pow(2,(7-i))*(flg[j*8+i]?1:0);
 			}
 		a=fw.toString(16);
 		if (a.length==1) a="0"+a;
 		str+=a;
 		}
+	str+=":"+ext.join(",");
 	csave(0,"ac"+num,str);
 	cwrite(0);
 	}
 function gameload(num)
 	{
-	var str,a,i,j,fw,f1,f2;
+	var str,a,i,j,fw,f1,f2,parts,extVals,extOk;
 	str=cload(0,"ac"+num);
-	if (str==null) return false;
+	if ((str==null)||(str.length<52)) return false;
 	closefile();
+	extOk=false;
+	if (str.charAt(52)==":")
+		{
+		parts=str.substring(53).split(",");
+		if (parts.length==16)
+			{
+			extVals=[];
+			extOk=true;
+			for(i=0;i<=15;i++)
+				{
+				if (!/^\d+$/.test(parts[i])) {extOk=false;break;}
+				extVals[i]=parseInt(parts[i],10);
+				}
+			}
+		}
 	for(i=0;i<=15;i++)
 		{
-		a=str.substr(i*2,2);
-		reg[i]=parseInt(a,16);
+		if (extOk)
+			{
+			reg[i]=extVals[i];
+			}
+		else
+			{
+			a=str.substr(i*2,2);
+			reg[i]=parseInt(a,16);
+			}
 		}
 	for(j=0;j<=9;j++)
 		{

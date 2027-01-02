@@ -477,7 +477,7 @@ function timegoes()
 		M.WriteLayer("TEXT","");
 		Movie=1;
 		M.bgmoff();
-		if (M.cfg_anime) M.setposs(500);else {M.setposs(74);M.PF2();}
+		if (M.cfg_anime) M.setposs(500);else {Movie=0;M.setposs(74);M.PF2();}
 		}
 	else main();
 	}
