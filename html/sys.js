@@ -2099,7 +2099,7 @@ async function decode()
 						i=parseInt(brn0[0],10);
 						j=parseInt(brn0[1],10);
 						reg[i]+=j;
-						if (reg[i]>100) reg[i]=100;
+						if ((i==1||i==2) && reg[i]>100) reg[i]=100; // 体力のみ上限100（schedule.js の addreg と同じ）
 						continue;
 						}
 				if (wc=='>') 	{
