@@ -1254,7 +1254,19 @@ function PF2off()
 	ShowLayer("RAY2B");
 	Q.Movie=2;
 	if (cfg_anime) setposs(540);
-	else {nowwin="";Q.main();}
+	else
+		{
+		Q.Movie=0;
+		if (typeof _cancelPlaybackDetection==="function") _cancelPlaybackDetection();
+		if (typeof _completionFired!=="undefined") _completionFired=true;
+		if (typeof _unfreezePlayer==="function") _unfreezePlayer();
+		if (typeof _hideFlashPlayerVisualOnly==="function") _hideFlashPlayerVisualOnly();
+		try{if (typeof FLASH_PLAYER!=="undefined" && FLASH_PLAYER) FLASH_PLAYER.pause();}catch(e){}
+		if (typeof _clearFlashCanvas==="function") _clearFlashCanvas();
+		if (typeof _currentSWFFile!=="undefined") _currentSWFFile=null;
+		nowwin="";
+		Q.main();
+		}
 	}
 function PF2of()
 	{
@@ -1305,9 +1317,9 @@ function PF3off()
 	if (_suppressLoadFlashRestore) _suppressLoadFlashRestore=false;
 	else _showMenuFlashPlayer();
 	HideLayer("LOADWIN");
-	ShowLayer("RAY2B");
+	if (bkwin!="select") ShowLayer("RAY2B");
 	nowgame=bkgame;
-	if (bkwin=="select") ShowLayer("SUBMSG");
+	if (bkwin=="select") {WriteLayer("SUBMSG",selstr);ShowLayer("SUBMSG");}
 	if ((bkwin=="title")&&(PF2rev))
 		{
 		gotitle(true);
@@ -2087,7 +2099,7 @@ async function decode()
 						i=parseInt(brn0[0],10);
 						j=parseInt(brn0[1],10);
 						reg[i]+=j;
-						if (reg[i]>100) reg[i]=100;
+						if ((i==1||i==2) && reg[i]>100) reg[i]=100; // 体力のみ上限100（schedule.js の addreg と同じ）
 						continue;
 						}
 				if (wc=='>') 	{
@@ -2321,12 +2333,17 @@ function selit(num)
 // ====================================================================
 function gamesave(num)
 	{
-	var str,str2,a,i,j,fw;
+	var str,a,i,j,fw,v,rv,ext;
 	str="";
+	ext=[];
 	SVF[num]=reg[0]/7;
 	for(i=0;i<=15;i++)
 		{
-		a=reg[i].toString(16);
+		rv=parseInt(reg[i],10);
+		if (isNaN(rv)||rv<0) rv=0;
+		ext.push(rv);
+		v=(rv>255)?255:rv;
+		a=v.toString(16);
 		if (a.length==1) a="0"+a;
 		str+=a;
 		}
@@ -2335,37 +2352,118 @@ function gamesave(num)
 		fw=0;
 		for(i=0;i<=7;i++)
 			{
-			fw+=Math.pow(2,(7-i))*flg[j*8+i];
+			fw+=Math.pow(2,(7-i))*(flg[j*8+i]?1:0);
 			}
 		a=fw.toString(16);
 		if (a.length==1) a="0"+a;
 		str+=a;
 		}
+	str+=":"+ext.join(",");
 	csave(0,"ac"+num,str);
 	cwrite(0);
 	}
+// 旧版は reg[4..6] が 256 以上になると各値が16進3桁に伸びる。
+// 先頭4項目と末尾9項目は各2桁、最後の20桁は80個のフラグ。
+function _saveBytes(hex)
+	{
+	return hex.match(/../g).map(function(pair){return parseInt(pair,16);});
+	}
+
+function _legacyCandidates(raw)
+	{
+	var head=_saveBytes(raw.slice(0,8));
+	var tail=_saveBytes(raw.slice(-38,-20));
+	var middle=raw.slice(8,-38);
+	var candidates=[];
+	// 日をまたぐセーブだけが対象。壊れた日付や体力をゲームに渡さない。
+	if (head[0]<7 || head[0]>42 || head[0]%7 || head[1]>100 || head[2]>100) return [];
+	for (var a=2;a<=3;a++)
+		for (var b=2;b<=3;b++)
+			{
+			var fields=[middle.slice(0,a),middle.slice(a,a+b),middle.slice(a+b)];
+			if (!fields.every(function(s){return s.length===2 || (s.length===3 && s[0]!=="0");})) continue;
+			var values=fields.map(function(s){return parseInt(s,16);});
+			candidates.push(head.concat(values,tail));
+			}
+	// 探索段階は候補の並び順にのみ使用し、推測で候補を捨てない。
+	var levels=[0,10,20,35,50,65,80,95,110,130,150,999,999]; // schedule.js の explor1
+	function matchesLevel(r)
+		{
+		var stage=r[13];
+		return r[4]>=levels[stage] && (stage>=11 || r[4]<levels[stage+1]);
+		}
+	return candidates.sort(function(x,y){return Number(matchesLevel(y))-Number(matchesLevel(x));});
+	}
+
+function _readSave(raw)
+	{
+	if (!/^[0-9a-f]{52}/i.test(raw)) return null;
+	var values=_saveBytes(raw.slice(0,32));
+	if (raw.length===52) return {choices:[values],flags:raw.slice(32)};
+	if (raw.charAt(52)===":")
+		{
+		// 拡張部の破損を旧形式として読むと、256以上の値が255になる。
+		var parts=raw.slice(53).split(",");
+		if (parts.length!==16) return null;
+		for (var i=0;i<16;i++)
+			{
+			var n=Number(parts[i]);
+			if (!/^\d+$/.test(parts[i]) || !Number.isSafeInteger(n) || Math.min(n,255)!==values[i]) return null;
+			values[i]=n;
+			}
+		return {choices:[values],flags:raw.slice(32,52)};
+		}
+	if (!/^[0-9a-f]{53,55}$/i.test(raw)) return null;
+	var choices=_legacyCandidates(raw);
+	if (!choices.length) return null;
+	return {choices:choices,flags:raw.slice(-20),recovered:true};
+	}
+
 function gameload(num)
 	{
-	var str,a,i,j,fw,f1,f2;
-	str=cload(0,"ac"+num);
-	if (str==null) return false;
-	closefile();
-	for(i=0;i<=15;i++)
+	var raw=cload(0,"ac"+num);
+	if (!raw) return false;
+	var save=_readSave(raw);
+	if (!save)
 		{
-		a=str.substr(i*2,2);
-		reg[i]=parseInt(a,16);
+		alert("セーブデータの形式を確認できません。ロードを中止しました。");
+		return false;
 		}
-	for(j=0;j<=9;j++)
+	var values=save.choices[0];
+	if (save.recovered)
 		{
-		a=str.substr(32+j*2,2);
-		fw=parseInt(a,16);
-		for(i=0;i<=7;i++)
+		if (save.choices.length>1)
 			{
-			f1=Math.pow(2,(7-i));
-			if ((fw&f1)!=0) f2=1;else f2=0;
-			flg[8*j+i]=f2;
+			var lines=save.choices.map(function(r,index){
+				return (index+1)+"）探索 "+r[4]+"　情報 "+r[5]+"　把握 "+r[6];
+				});
+			var answer=prompt("旧版のセーブに桁ずれがあります。元の値に合う番号を入力してください。\n分からない場合はキャンセルできます。\n\n"+lines.join("\n"));
+			if (answer===null) return false;
+			answer=answer.trim();
+			if (!/^[1-9]$/.test(answer) || Number(answer)>save.choices.length)
+				{
+				alert("候補の番号を確認してください。ロードを中止しました。");
+				return false;
+				}
+			values=save.choices[Number(answer)-1];
 			}
+		// AUTO が翌日に上書きされても原文を残す。同じ原文は一度だけ保存。
+		try {
+			var key="ac_recovery_"+num+"_"+raw;
+			if (localStorage.getItem(key)===null) localStorage.setItem(key,raw);
+			}
+		catch (e) {
+			alert("元データをバックアップできないため、ロードを中止しました。ブラウザの空き容量を確認してください。");
+			return false;
+			}
+		alert("旧版の桁ずれを補正しました。\n探索 "+values[4]+"　情報 "+values[5]+"　把握 "+values[6]+"\n元データはブラウザ内に保管しました。次回のセーブから新形式で保存します。");
 		}
+	// ここまでキャンセル可能。進行中のシナリオや配列の参照を維持する。
+	var bytes=_saveBytes(save.flags);
+	closefile();
+	for (var i=0;i<16;i++) reg[i]=values[i];
+	for (var j=0;j<80;j++) flg[j]=(bytes[j>>3]>>(7-j%8))&1;
+	return true;
 	}
 // ====================================================================
 function context()
